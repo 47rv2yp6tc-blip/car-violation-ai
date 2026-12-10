@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildVisionPrompt, PROMPT_VERSION } from '../api/prompt.js';
 
-test('vision prompt includes legal context and fixed codes', () => {
+test('vision prompt loads and uses fixed violation codes', () => {
   const prompt = buildVisionPrompt();
-  assert.match(PROMPT_VERSION, /law-context/);
-  assert.match(prompt, /道路交通管理處罰條例第53條/);
-  assert.match(prompt, /law\.moj\.gov\.tw/);
+  assert.equal(typeof prompt, 'string');
+  assert.ok(prompt.length > 100);
   assert.match(prompt, /red-light/);
-  assert.match(prompt, /不得回傳或猜測罰款數字/);
+  assert.match(prompt, /double-parking/);
   assert.match(prompt, /unknown/);
+  assert.match(prompt, /不要回傳或猜測罰款數字/);
+  assert.equal(PROMPT_VERSION, '1.3-fixed-codes');
 });
