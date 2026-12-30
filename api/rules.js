@@ -16,7 +16,7 @@ function jsonResponse(res, status, body) {
 
 function requiredConfig() {
   const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) throw new Error('RULES_DATABASE_NOT_CONFIGURED');
   return { url: url.replace(/\/$/, ''), key };
 }
@@ -26,7 +26,6 @@ async function supabaseRequest(path) {
   const response = await fetch(`${url}/rest/v1/${path}`, {
     headers: {
       apikey: key,
-      Authorization: `Bearer ${key}`,
       Accept: 'application/json',
     },
     signal: AbortSignal.timeout(8000),

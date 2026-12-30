@@ -12,7 +12,7 @@ fail() {
 
 [[ -n "${DATABASE_URL:-}" ]] && fail 'DATABASE_URL is set; this runner accepts only a local Unix socket.'
 [[ -n "${SUPABASE_URL:-}" ]] && fail 'SUPABASE_URL is set; unset cloud database settings before running.'
-[[ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]] && fail 'SUPABASE_SERVICE_ROLE_KEY is set; unset cloud credentials before running.'
+[[ -n "${SUPABASE_SECRET_KEY:-}" ]] && fail 'SUPABASE_SECRET_KEY is set; unset cloud credentials before running.'
 [[ -n "${PGHOSTADDR:-}" ]] && fail 'PGHOSTADDR is set; TCP connections are not allowed.'
 [[ -n "${PGSERVICE:-}" || -n "${PGSERVICEFILE:-}" ]] && fail 'libpq service settings are not allowed.'
 

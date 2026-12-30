@@ -35,8 +35,8 @@ async function main(path) {
       allowVerifiedDowngrade,
     });
     const baseUrl = process.env.SUPABASE_URL?.replace(/\/$/, '');
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!baseUrl || !key) throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the deployment environment.');
+    const key = process.env.SUPABASE_SECRET_KEY;
+    if (!baseUrl || !key) throw new Error('Set SUPABASE_URL and SUPABASE_SECRET_KEY in the deployment environment.');
 
     let response;
     try {
@@ -44,7 +44,6 @@ async function main(path) {
         method: 'POST',
         headers: {
           apikey: key,
-          Authorization: `Bearer ${key}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({

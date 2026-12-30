@@ -21,10 +21,10 @@ Plan quotas and backup retention change over time; verify the provider's current
 The schema is in `supabase/migrations/202612300001_traffic_rules.sql`. Create a Supabase project, run the migration in its SQL editor or CLI, and configure these **Vercel Environment Variables**:
 
 - `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY` (server-side only; never use the public/anon key)
+- `SUPABASE_SECRET_KEY` (the Supabase `sb_secret_...` API key; server-side only)
 - `GEMINI_API_KEY` (existing server-side setting)
 
-Redeploy after setting variables. This repository does not create an external account or database, and no database credentials are included here. There is no direct-browser database access: RLS is enabled and database access uses the server-only service role. Do not expose the service role key to HTML, client JavaScript, static files, or logs.
+Redeploy after setting variables. In Supabase Project Settings, copy the project URL into `SUPABASE_URL` and the Secret API key into `SUPABASE_SECRET_KEY`. The `sb_secret_...` key is sent only in the REST/RPC `apikey` header, never as a Bearer token. Keep it in Vercel Environment Variables; do not expose it to HTML, client JavaScript, static files, or logs. This repository does not create an external account or database, and no database credentials are included here. There is no direct-browser database access: RLS is enabled and database access uses the server-only key.
 
 ## Data model and verification
 
@@ -65,7 +65,7 @@ The PostgreSQL integration suite applies the repository migration to a newly cre
 With PostgreSQL installed and running locally, run it as the local PostgreSQL superuser (commonly `postgres`):
 
 ```sh
-sudo -u postgres env -u DATABASE_URL -u SUPABASE_URL -u SUPABASE_SERVICE_ROLE_KEY bash scripts/test-traffic-rules-postgres.sh
+sudo -u postgres env -u DATABASE_URL -u SUPABASE_URL -u SUPABASE_SECRET_KEY bash scripts/test-traffic-rules-postgres.sh
 ```
 
 The SQL suite covers role permissions and RPC execution, direct-write denial, future effective dates, full/partial snapshot behavior, explicit confirmation, verified-rule downgrade protection, rollback on failure, and cleanup. It does not connect to or alter a production database.

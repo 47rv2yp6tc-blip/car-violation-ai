@@ -46,24 +46,25 @@ async function withMockDatabase(t, rows, options = {}) {
     databaseStates.set(t, {
       fetch: globalThis.fetch,
       url: process.env.SUPABASE_URL,
-      key: process.env.SUPABASE_SERVICE_ROLE_KEY,
+      key: process.env.SUPABASE_SECRET_KEY,
     });
     t.after(() => {
       const previous = databaseStates.get(t);
       globalThis.fetch = previous.fetch;
       if (previous.url === undefined) delete process.env.SUPABASE_URL;
       else process.env.SUPABASE_URL = previous.url;
-      if (previous.key === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-      else process.env.SUPABASE_SERVICE_ROLE_KEY = previous.key;
+      if (previous.key === undefined) delete process.env.SUPABASE_SECRET_KEY;
+      else process.env.SUPABASE_SECRET_KEY = previous.key;
     });
   }
   process.env.SUPABASE_URL = 'https://db.example';
-  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-only-secret';
+  process.env.SUPABASE_SECRET_KEY = 'test-only-secret';
   globalThis.fetch = options.fail
     ? async () => { throw new Error('network failure'); }
     : async (url, init) => {
       assert.match(String(url), /traffic_rules\?/);
       assert.equal(init.headers.apikey, 'test-only-secret');
+      assert.equal(init.headers.Authorization, undefined);
       return new Response(JSON.stringify(rows), { status: 200 });
     };
 }
@@ -180,7 +181,7 @@ test('human review and unsupported model types cannot produce a formal fine resu
 
 test('rules endpoint distinguishes missing configuration, no match, and connection failure', async (t) => {
   const oldUrl = process.env.SUPABASE_URL;
-  const oldKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const oldKey = process.env.SUPABASE_SECRET_KEY;
   const oldFetch = globalThis.fetch;
   const response = () => ({
     statusCode: null,
@@ -192,20 +193,20 @@ test('rules endpoint distinguishes missing configuration, no match, and connecti
   t.after(() => {
     if (oldUrl === undefined) delete process.env.SUPABASE_URL;
     else process.env.SUPABASE_URL = oldUrl;
-    if (oldKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    else process.env.SUPABASE_SERVICE_ROLE_KEY = oldKey;
+    if (oldKey === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = oldKey;
     globalThis.fetch = oldFetch;
   });
 
   delete process.env.SUPABASE_URL;
-  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.SUPABASE_SECRET_KEY;
   let res = response();
   await rulesHandler({ method: 'GET', query: { violationType: 'red-light' } }, res);
   assert.equal(res.statusCode, 503);
   assert.match(res.body.error, /尚未設定/);
 
   process.env.SUPABASE_URL = 'https://db.example';
-  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-only-secret';
+  process.env.SUPABASE_SECRET_KEY = 'test-only-secret';
   globalThis.fetch = async () => new Response('[]', { status: 200 });
   res = response();
   await rulesHandler({ method: 'GET', query: { violationType: 'red-light' } }, res);
@@ -284,6 +285,7 @@ test('import validation and migration preserve atomic, idempotent audited writes
 
   const migration = await readFile(new URL('../supabase/migrations/202612300001_traffic_rules.sql', import.meta.url), 'utf8');
   const importer = await readFile(new URL('../scripts/import-traffic-rules.js', import.meta.url), 'utf8');
+  const envExample = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
   assert.match(migration, /create or replace function public\.import_traffic_rule/);
   assert.match(migration, /p_snapshot_mode text,\s*p_confirm_full_snapshot boolean,\s*p_allow_verified_downgrade boolean/s);
   assert.match(migration, /pg_advisory_xact_lock/);
@@ -309,6 +311,10 @@ test('import validation and migration preserve atomic, idempotent audited writes
   assert.doesNotMatch(migration, /grant\s+(?:insert|update|all).*to service_role/i);
   assert.doesNotMatch(migration, /delete\s+from\s+penalty_ranges/i);
   assert.match(importer, /rpc\/import_traffic_rule/);
+  assert.match(importer, /process\.env\.SUPABASE_SECRET_KEY/);
+  assert.match(importer, /apikey: key/);
+  assert.doesNotMatch(importer, /Authorization\s*:/);
+  assert.doesNotMatch(importer, /SUPABASE_SERVICE_ROLE_KEY/);
   assert.match(importer, /p_snapshot_mode: snapshotMode/);
   assert.match(importer, /p_allow_verified_downgrade: allowVerifiedDowngrade === true/);
   assert.doesNotMatch(importer, /response\.text\(\)|console\.(?:log|error)\([^)]*\bkey\b/i);
@@ -317,6 +323,7 @@ test('import validation and migration preserve atomic, idempotent audited writes
 test('migration prevents duplicate rule/source/range data and browser writes', async () => {
   const migration = await readFile(new URL('../supabase/migrations/202612300001_traffic_rules.sql', import.meta.url), 'utf8');
   const page = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const envExample = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
   const retiredJson = await readFile(new URL('../data/penalty-rules.json', import.meta.url), 'utf8');
   assert.match(migration, /violation_type text not null unique/);
   assert.match(migration, /source_url text not null unique/);
@@ -326,6 +333,8 @@ test('migration prevents duplicate rule/source/range data and browser writes', a
   assert.match(migration, /grant execute on function public\.import_traffic_rule\(jsonb, jsonb, jsonb, text, text, boolean, boolean\) to service_role/);
   assert.doesNotMatch(migration, /grant\s+(?:insert|update).*to service_role/i);
   assert.doesNotMatch(page, /SUPABASE_SERVICE_ROLE_KEY|SUPABASE_URL/);
+  assert.match(envExample, /^SUPABASE_SECRET_KEY=/m);
+  assert.doesNotMatch(envExample, /SUPABASE_SERVICE_ROLE_KEY/);
   assert.deepEqual(JSON.parse(retiredJson), []);
 });
 
@@ -341,7 +350,7 @@ test('PostgreSQL integration runner is local-only and cleans its temporary datab
   const runner = await readFile(new URL('../scripts/test-traffic-rules-postgres.sh', import.meta.url), 'utf8');
   const sql = await readFile(new URL('./traffic-rules.postgres.sql', import.meta.url), 'utf8');
   assert.match(runner, /DATABASE_URL/);
-  assert.match(runner, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(runner, /SUPABASE_SECRET_KEY/);
   assert.match(runner, /PGHOSTADDR/);
   assert.match(runner, /PGHOST.*\/\*/);
   assert.match(runner, /createdb "\$test_db"/);
