@@ -285,10 +285,36 @@
       function formatFine(violation) {
         const min = violation && violation.fine_min;
         const max = violation && violation.fine_max;
-        if (min == null || max == null || violation.fine_status !== 'calculated') {
-          return '<span class="fine-warning">官方資料不足，需查證；請勿視為正式裁罰金額。</span>';
+        if (min == null || max == null || violation.fine_status !== 'verified') {
+          let message = '目前資料庫尚無可確認的官方罰款資料。';
+          if (violation.rule_lookup_status === 'database_unavailable') {
+            message = violation.rule_message || '法規資料庫尚未設定或暫時無法連線。';
+          } else if (violation.rule_lookup_status === 'unsupported_violation_type') {
+            message = 'AI 未回報支援的固定違規識別碼，尚未查詢資料庫。';
+          } else if (violation.fine_status === 'human_review_required') {
+            message = 'AI 影像證據需人工確認；暫不進行罰款判定。';
+          } else if (violation.rule_lookup_status === 'pending') {
+            message = '官方法規資料尚待查證，暫不提供正式罰款數字。';
+          } else if (violation.rule_lookup_status === 'unverified') {
+            message = '官方法規資料尚未查證，暫不提供正式罰款數字。';
+          } else if (violation.rule_lookup_status === 'expired') {
+            message = '找到的法規或罰款資料已過期，不會作為現行依據。';
+          }
+          const missing = Array.isArray(violation.missing_rule_data) ? violation.missing_rule_data : [];
+          return '<span class="fine-warning">' + escapeHTML(message) +
+            (missing.length ? '<br>缺少或待確認：' + missing.map(escapeHTML).join('、') : '') + '</span>';
         }
-        return 'NT$ ' + Number(min).toLocaleString('zh-TW') + ' – NT$ ' + Number(max).toLocaleString('zh-TW') + '（估算，需人工確認）';
+        return 'NT$ ' + Number(min).toLocaleString('zh-TW') + ' – NT$ ' + Number(max).toLocaleString('zh-TW') + '（官方資料已查證；個案仍須核對）';
+      }
+
+      function ruleLookupMessage(item) {
+        if (item.rule_lookup_status === 'database_unavailable') {
+          return item.rule_message || '法規資料庫尚未設定或暫時無法連線。';
+        }
+        if (item.rule_lookup_status === 'unsupported_violation_type') {
+          return 'AI 未回報支援的固定違規識別碼，尚未查詢資料庫。';
+        }
+        return '目前資料庫尚無可確認的官方法規資料。';
       }
 
       function renderAnalysis(result) {
@@ -311,21 +337,36 @@
           const confidence = Math.max(0, Math.min(100, Number(item.confidence) || 0));
           const confidenceClass = confidence >= 70 ? '' : confidence >= 50 ? ' warn' : ' alert';
           const review = item.needs_human_review || item.uncertain || (Array.isArray(item.contradictions) && item.contradictions.length);
-          html += '<article class="result-card"><h3>' + (index + 1) + '. ' + escapeHTML(item.violation || item.type || '無法從此照片確認') + '</h3>';
+          html += '<article class="result-card"><h3>AI 影像分析 · ' + (index + 1) + '. ' + escapeHTML(item.violation || item.type || '無法從此照片確認') + '</h3>';
           html += '<p><span class="confidence-pill' + confidenceClass + '">AI 信心度 ' + confidence + '%</span></p>';
           html += '<p><strong>人工確認：</strong>' + (review ? '待人工確認' : '仍建議人工檢視；AI 結果不是法律判定') + '</p>';
           html += '<p><strong>證據：</strong>' + escapeHTML(item.evidence || '未提供') + '</p>';
           if (item.evidence_location) html += '<p><strong>證據位置：</strong>' + escapeHTML(item.evidence_location) + '</p>';
           html += '<p><strong>理由：</strong>' + escapeHTML(item.reason || '未提供') + '</p>';
-          if (item.rule) {
-            html += '<p><strong>法規資料：</strong>' + escapeHTML(item.rule.name || item.rule.law || '資料待查證') + '</p>';
-          } else {
-            html += '<p class="fine-warning"><strong>法規資料：</strong>官方資料不足，需查證。</p>';
-          }
-          html += '<p><strong>罰款區間：</strong>' + formatFine(item) + '</p>';
           if (Array.isArray(item.additionalInformation) && item.additionalInformation.length) {
-            html += '<p><strong>補充／需查證：</strong></p><ul>' + item.additionalInformation.map((text) => '<li>' + escapeHTML(text) + '</li>').join('') + '</ul>';
+            html += '<p><strong>不確定因素：</strong></p><ul>' + item.additionalInformation.map((text) => '<li>' + escapeHTML(text) + '</li>').join('') + '</ul>';
           }
+          html += '<h3>官方法規查詢</h3>';
+          if (item.rule) {
+            html += '<p><strong>法規名稱：</strong>' + escapeHTML(item.rule.lawName || item.rule.name || '待確認') + '</p>';
+            if (item.rule.articleNumber) html += '<p><strong>適用條文：</strong>' + escapeHTML(item.rule.articleNumber) + (item.rule.paragraph ? ' 第' + escapeHTML(item.rule.paragraph) + '項' : '') + (item.rule.item ? ' 第' + escapeHTML(item.rule.item) + '款' : '') + '</p>';
+            if (item.rule.officialSourceUrl) html += '<p><strong>條文連結：</strong><a href="' + escapeHTML(item.rule.officialSourceUrl) + '" target="_blank" rel="noopener noreferrer">開啟官方來源</a></p>';
+            if (item.rule.sourceAuthority) html += '<p><strong>主管機關：</strong>' + escapeHTML(item.rule.sourceAuthority) + '</p>';
+            if (item.rule.effectiveDate) html += '<p><strong>生效日期：</strong>' + escapeHTML(item.rule.effectiveDate) + '</p>';
+            if (item.rule.lastVerifiedAt) html += '<p><strong>最後查證日期：</strong>' + escapeHTML(item.rule.lastVerifiedAt) + '</p>';
+            html += '<p><strong>資料驗證狀態：</strong>' + escapeHTML(item.rule.verificationStatus || item.rule_lookup_status || 'unverified') + '</p>';
+          } else {
+            html += '<p class="fine-warning">' + escapeHTML(ruleLookupMessage(item)) + '</p>';
+          }
+          html += '<h3>罰款資訊</h3>';
+          html += '<p><strong>' + (item.penalty_vehicle_type ? '資料庫適用車種：' : 'AI 辨識車種（待法規比對）：') + '</strong>' + escapeHTML(item.penalty_vehicle_type || item.vehicle_type || '未能確認') + '</p>';
+          html += '<p><strong>適用條件：</strong>' + escapeHTML(item.penalty_condition || item.scenario || '未能確認') + '</p>';
+          html += '<p><strong>罰款資料驗證狀態：</strong>' + escapeHTML(item.fine_status || 'unverified') + '</p>';
+          html += '<p><strong>罰款最低／最高金額：</strong>' + formatFine(item) + '</p>';
+          if (item.penalty_source_url) html += '<p><strong>罰款官方來源：</strong><a href="' + escapeHTML(item.penalty_source_url) + '" target="_blank" rel="noopener noreferrer">開啟官方來源</a></p>';
+          if (item.penalty_effective_date) html += '<p><strong>罰款生效日期：</strong>' + escapeHTML(item.penalty_effective_date) + '</p>';
+          if (item.penalty_expiration_date) html += '<p><strong>罰款失效日期：</strong>' + escapeHTML(item.penalty_expiration_date) + '</p>';
+          if (item.penalty_last_verified_at) html += '<p><strong>罰款最後查證日期：</strong>' + escapeHTML(item.penalty_last_verified_at) + '</p>';
           if (Array.isArray(item.contradictions) && item.contradictions.length) {
             html += '<p><strong>矛盾或反證：</strong></p><ul>' + item.contradictions.map((text) => '<li>' + escapeHTML(text) + '</li>').join('') + '</ul>';
           }
@@ -335,10 +376,10 @@
 
         const totalMin = result.estimated_fine_min;
         const totalMax = result.estimated_fine_max;
-        html += '<article class="result-card"><h3>估算總額（僅供參考）</h3><p>';
+        html += '<article class="result-card"><h3>已查證區間參考加總</h3><p>';
         html += totalMin == null || totalMax == null
-          ? '<span class="fine-warning">官方資料不足，需查證；不代表正式罰鍰。</span>'
-          : 'NT$ ' + Number(totalMin).toLocaleString('zh-TW') + ' – NT$ ' + Number(totalMax).toLocaleString('zh-TW') + '；需人工確認。';
+          ? '<span class="fine-warning">目前資料庫尚無可確認的官方罰款資料。</span>'
+          : 'NT$ ' + Number(totalMin).toLocaleString('zh-TW') + ' – NT$ ' + Number(totalMax).toLocaleString('zh-TW') + '；僅為符合項目的區間加總，非正式裁罰。';
         html += '</p></article>';
 
         els.resultContent.innerHTML = html;

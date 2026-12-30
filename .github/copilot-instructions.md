@@ -13,11 +13,14 @@ RoadLens AI is a small static frontend plus a Vercel serverless `/api/analyze` e
 - Gemini is used only for image understanding and suspected violation evidence.
 - Do not add unnecessary Gemini requests, automatic loops, or unbounded retries.
 - Never put `GEMINI_API_KEY` in HTML, frontend JavaScript, CSS, git, or public assets. Read it only from Vercel Environment Variables.
-- Fine amounts must come from `data/penalty-rules.json` and the rule calculation code, never from model output.
+- Fine amounts and legal provisions must come only from currently effective, verified records in the server-side Supabase PostgreSQL database; never use model output or the retired `data/penalty-rules.json`.
+- Keep `SUPABASE_SERVICE_ROLE_KEY` and `GEMINI_API_KEY` in Vercel Environment Variables only. Do not expose either credential to browser code, public files, logs, or local storage.
+- Add or update official legal data only through the audited backend import tool and its migration-backed schema. Never mark a record verified without an official source, article, effective date, and verification date.
 - Keep AI confidence separate from legal certainty; uncertain evidence must remain uncertain and be reviewable by the user.
 
 ## Deployment
 Vercel uses the repository root as the static output directory and `api/analyze.js` as the serverless function. Keep `GEMINI_API_KEY` configured in Vercel and redeploy after runtime changes.
+The `/api/rules` route reads Supabase through server-side REST using `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; apply SQL changes from `supabase/migrations/` before deploying related runtime changes.
 
 ## Change policy
-Preserve the existing simple architecture. Do not add a framework, database, model, or multi-image feature unless explicitly required. Avoid changing a working Gemini request contract without a regression test.
+Preserve the existing simple architecture. Do not add a framework, another database, model, or multi-image feature unless explicitly required. Avoid changing a working Gemini request contract without a regression test.

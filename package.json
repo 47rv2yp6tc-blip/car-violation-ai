@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "build": "node --check api/analyze.js && node --check api/rules.js && node --check api/schema.js && node --check api/vision-provider.js && node --check api/errors.js && node --check api/prompt.js && node --check api/location.js"
+    "test:postgres": "bash scripts/test-traffic-rules-postgres.sh",
+    "build": "node --check api/analyze.js && node --check api/rules.js && node --check api/schema.js && node --check api/vision-provider.js && node --check api/errors.js && node --check api/prompt.js && node --check api/location.js && node --check history-export.js && node --check scripts/import-traffic-rules.js",
+    "import:rules": "node scripts/import-traffic-rules.js"
   }
 }

@@ -5,7 +5,9 @@ Use this checklist before and after each PWA/mobile change. Mark device/browser 
 ## Baseline invariants
 
 - [ ] Root `index.html` remains the deployed frontend entry; `car-ai` remains legacy-only.
-- [ ] Existing `/api/analyze` endpoint, JSON request contract (`images` + `mimeTypes`), Gemini prompt, response schema, server-side API key handling, and penalty rule calculation are unchanged.
+- [ ] `POST /api/analyze` request JSON (`images` + `mimeTypes`) remains unchanged. The response JSON has updated database-backed `rule` fields and `fine_status`; consumers must use the current response format.
+- [ ] Fine totals include only `verified` penalty ranges. Insufficient official data or an unavailable database must not be presented as an estimated or formal fine amount.
+- [ ] Older local analysis records may not fully display their legacy legal-rule details or estimated fine amounts; they must not be treated as verified.
 - [ ] A single user-initiated analysis produces one frontend `/api/analyze` request; no automatic/repeated Gemini requests are added.
 - [ ] Existing `requestState` prevents duplicate submits; `AbortController` cancellation remains functional.
 - [ ] Existing image type/size/resolution checks remain in place. Compression or quality-check changes require their own before/after checks.

@@ -9,6 +9,7 @@ test('vision prompt loads and uses fixed violation codes', () => {
   assert.match(prompt, /red-light/);
   assert.match(prompt, /double-parking/);
   assert.match(prompt, /unknown/);
-  assert.match(prompt, /不要回傳或猜測罰款數字/);
-  assert.equal(PROMPT_VERSION, '1.3-fixed-codes');
+  assert.match(prompt, /不要回傳或猜測/);
+  assert.match(prompt, /vehicle_type/);
+  assert.equal(PROMPT_VERSION, '1.4-database-rules');
 });

@@ -1,5 +1,5 @@
 import { PROMPT_VERSION, buildVisionPrompt } from './prompt.js';
-import { calculateFine, calculateTotal, resolveRuleCode } from './rules.js';
+import { calculateTotal, lookupRule, resolveRuleCode } from './rules.js';
 
 const ALLOWED = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_IMAGES = 6;
@@ -27,15 +27,14 @@ export function normalizeResult(parsed) {
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.violations)) throw new Error('模型回傳格式不符合預期');
   const violations=parsed.violations.map((item)=>{
     const confidence=clampConfidence(item?.confidence);
-    const ruleCode=resolveRuleCode(typeof item?.violation_code==='string'?item.violation_code:'', item?.violation || item?.violation_type || item?.type);
-    const ruleCalculation=calculateFine(ruleCode);
-    const violationCode=ruleCalculation.rule?ruleCode:'unknown';
-    const violation=String(ruleCalculation.rule?.name||item?.violation||item?.violation_type||'無法從此照片確認');
+    const ruleCode=resolveRuleCode(typeof item?.violation_code==='string'?item.violation_code:'');
+    const violationCode=ruleCode&&ruleCode!=='unknown'?ruleCode:'unknown';
+    const violation=String(item?.violation||item?.violation_type||item?.type||'無法從此照片確認');
     const contradictions=asStrings(item?.contradictions);
     const missingEvidence=asStrings(item?.missing_evidence);
     const additionalInformation=[...new Set([...missingEvidence,...asStrings(item?.additionalInformation)])].slice(0,10);
-    const uncertain=Boolean(item?.uncertain)||confidence<50||violation.includes('無法')||!ruleCalculation.rule;
-    if(uncertain&&additionalInformation.length===0) additionalInformation.push(!ruleCalculation.rule?'無法對應支援的法規代碼或名稱，未套用法規；請人工確認。':'證據不足，請人工檢視並補充清晰照片或道路環境資訊。');
+    const uncertain=Boolean(item?.uncertain)||confidence<50||violation.includes('無法')||violationCode==='unknown';
+    if(uncertain&&additionalInformation.length===0) additionalInformation.push(violationCode==='unknown'?'AI 無法提出可供查詢的違規類型，請人工確認。':'證據不足，請人工檢視並補充清晰照片或道路環境資訊。');
     return {
       type:violation, violation_code:violationCode, violation_type:violation, violation, confidence,
       confidence_level:level(confidence), uncertain,
@@ -44,15 +43,62 @@ export function normalizeResult(parsed) {
       evidenceCompleteness:String(item?.evidenceCompleteness||'未提供'), contradictions,
       candidates:Array.isArray(item?.candidates)?item.candidates.slice(0,5):[], vehicleId:String(item?.vehicleId||item?.vehicle||''),
       needs_human_review:Boolean(item?.needs_human_review)||uncertain||contradictions.length>0,
-      rule:ruleCalculation.rule, fine_min:ruleCalculation.fineMin, fine_max:ruleCalculation.fineMax, fine_status:ruleCalculation.status,
+      vehicle_type:typeof item?.vehicle_type==='string'?item.vehicle_type:'',
+      scenario:typeof item?.subcode==='string'?item.subcode:'',
+      rule:null, fine_min:null, fine_max:null, fine_status:'insufficient_official_data',
+      rule_lookup_status:violationCode==='unknown'?'unsupported_violation_type':'pending',
     };
   });
-  const estimatedTotal=calculateTotal(violations.filter((item)=>!item.uncertain&&item.fine_status==='calculated').map((item)=>({fineMin:item.fine_min,fineMax:item.fine_max})));
   return {
     quality:{usable:Boolean(parsed?.quality?.usable),issues:asStrings(parsed?.quality?.issues),explanation:String(parsed?.quality?.explanation||'')},
     observed_facts:asStrings(parsed.observed_facts,30), violations, summary:String(parsed.summary||'未提供'),
-    estimated_fine_min:estimatedTotal.min, estimated_fine_max:estimatedTotal.max,
-    fine_calculation_status:estimatedTotal.min===null?'needs_official_data_or_confirmation':'estimate_only',
+    estimated_fine_min:null, estimated_fine_max:null,
+    fine_calculation_status:'needs_official_data_or_confirmation',
+  };
+}
+
+export async function attachOfficialRules(result) {
+  const violations=await Promise.all(result.violations.map(async (item)=>{
+    if(item.violation_code==='unknown') return item;
+    try {
+      const match=await lookupRule(item.violation_code,item.vehicle_type,item.scenario);
+      const needsHumanReview=item.uncertain||item.needs_human_review||
+        (Array.isArray(item.contradictions)&&item.contradictions.length>0);
+      const fineBlocked=needsHumanReview;
+      return {
+        ...item, rule:match.rule,
+        fine_min:fineBlocked?null:match.fineMin,
+        fine_max:fineBlocked?null:match.fineMax,
+        fine_status:fineBlocked?'human_review_required':match.status,
+        rule_lookup_status:match.status,
+        rule_message:fineBlocked?'AI 影像證據需人工確認；暫不進行罰款判定。':match.message,
+        missing_rule_data:fineBlocked
+          ?[...match.missing,'AI 影像證據需人工確認']
+          :match.missing,
+        penalty_vehicle_type:match.applicableVehicleType||null,
+        penalty_condition:match.applicableCondition||null,
+        penalty_source_url:match.penaltySourceUrl||null,
+        penalty_effective_date:match.penaltyEffectiveDate||null,
+        penalty_expiration_date:match.penaltyExpirationDate||null,
+        penalty_last_verified_at:match.penaltyLastVerifiedAt||null,
+      };
+    } catch (error) {
+      return {
+        ...item, rule_lookup_status:'database_unavailable',
+        rule_message:error.message==='RULES_DATABASE_NOT_CONFIGURED'
+          ?'法規資料庫尚未設定。'
+          :'法規資料庫暫時無法連線。',
+        missing_rule_data:['法規資料庫連線'],
+      };
+    }
+  }));
+  const totals=calculateTotal(violations.filter((item)=>!item.uncertain).map((item)=>({
+    status:item.fine_status, fineMin:item.fine_min, fineMax:item.fine_max,
+  })));
+  return {
+    ...result, violations,
+    estimated_fine_min:totals.min, estimated_fine_max:totals.max,
+    fine_calculation_status:totals.min===null?'needs_official_data_or_confirmation':'verified_ranges_only',
   };
 }
 
@@ -99,8 +145,8 @@ export default async function handler(req,res) {
       return jsonResponse(res,status,{error:upstreamStatus===429?'分析服務目前繁忙，請稍後再試。':'分析服務暫時無法處理，請稍後再試。'});
     }
     const text=raw?.candidates?.[0]?.content?.parts?.map((part)=>part.text||'').join('')||'';
-    const result=normalizeResult(parseModelJson(text));
-    return jsonResponse(res,200,{...result,model,promptVersion:PROMPT_VERSION,ruleVersion:'data/penalty-rules.json',fineCalculation:{status:result.fine_calculation_status,estimatedMin:result.estimated_fine_min,estimatedMax:result.estimated_fine_max}});
+    const result=await attachOfficialRules(normalizeResult(parseModelJson(text)));
+    return jsonResponse(res,200,{...result,model,promptVersion:PROMPT_VERSION,ruleVersion:'traffic_rules',fineCalculation:{status:result.fine_calculation_status,estimatedMin:result.estimated_fine_min,estimatedMax:result.estimated_fine_max}});
   }catch(error){
     console.error('Gemini analysis error',{name:error?.name,message:error?.message});
     return jsonResponse(res,error?.name==='AbortError'?504:500,{error:safeErrorMessage(error)});
