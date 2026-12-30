@@ -15,19 +15,23 @@ function jsonResponse(res, status, body) {
 }
 
 function requiredConfig() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
+  const url = String(process.env.SUPABASE_URL || '').trim();
+  const key = String(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!url || !key) throw new Error('RULES_DATABASE_NOT_CONFIGURED');
   return { url: url.replace(/\/$/, ''), key };
 }
 
 async function supabaseRequest(path) {
   const { url, key } = requiredConfig();
+  const headers = {
+    apikey: key,
+    Accept: 'application/json',
+  };
+  if (key.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${key}`;
+  }
   const response = await fetch(`${url}/rest/v1/${path}`, {
-    headers: {
-      apikey: key,
-      Accept: 'application/json',
-    },
+    headers,
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error(`RULES_DATABASE_REQUEST_FAILED_${response.status}`);
@@ -113,10 +117,20 @@ export async function lookupRule(violationType, vehicleType = '', scenario = '')
     return insufficient('insufficient_official_data', ['可對應的違規類型']);
   }
 
-  const rows = await supabaseRequest(
-    `traffic_rules?select=*,source:rule_sources(*),penalty_ranges(*)&violation_type=eq.${encodeURIComponent(violationType)}&limit=1`,
-  );
-  const rule = rows[0];
+  const supportedScenario = RULE_SCENARIOS[violationType]?.has(scenario);
+  const lookupKeys = supportedScenario && scenario !== violationType
+    ? [scenario, violationType]
+    : [violationType];
+  let rule = null;
+  for (const key of lookupKeys) {
+    const rows = await supabaseRequest(
+      `traffic_rules?select=*,source:rule_sources(*),penalty_ranges(*)&violation_type=eq.${encodeURIComponent(key)}&limit=1`,
+    );
+    if (rows?.[0]) {
+      rule = rows[0];
+      break;
+    }
+  }
   if (!rule) return insufficient('insufficient_official_data', ['此違規類型的官方法規資料']);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -161,12 +175,16 @@ export async function lookupRule(violationType, vehicleType = '', scenario = '')
     verificationStatus,
   };
   const ranges = Array.isArray(rule.penalty_ranges) ? rule.penalty_ranges : [];
-  const supportedScenario = RULE_SCENARIOS[violationType]?.has(scenario);
   const supportedVehicle = VEHICLE_TYPES.has(vehicleType);
-  const scopedRanges = supportedVehicle && supportedScenario
+  const exactRanges = supportedVehicle && supportedScenario
     ? ranges.filter((range) =>
       range.vehicle_type === vehicleType && range.applicable_condition === scenario)
     : [];
+  const allVehicleRanges = supportedVehicle && supportedScenario
+    ? ranges.filter((range) =>
+      range.vehicle_type === 'all' && range.applicable_condition === scenario)
+    : [];
+  const scopedRanges = exactRanges.length ? exactRanges : allVehicleRanges;
   const undatedRange = scopedRanges.find((range) =>
     !validDate(range.effective_date) &&
     range.verification_status !== 'expired' &&
